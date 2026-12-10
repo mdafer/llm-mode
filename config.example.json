@@ -1,0 +1,18 @@
+{
+  "_keep": "Shown in the Close apps list but UNCHECKED by default (process name or app name, * wildcards). Windowless processes started by these (e.g. a python server in your terminal) are kept too.",
+  "keep": [
+    "AnythingLLM", "claude", "Code", "Code - Insiders", "com.docker.*", "Cursor", "Docker Desktop",
+    "GPT4All*", "jan", "koboldcpp*", "llama*", "LM Studio", "lms", "Msty*", "node", "ollama*",
+    "OpenConsole", "pwsh", "python*", "uv", "VSCodium", "WindowsTerminal", "Windsurf"
+  ],
+  "_protected": "Never shown, never closed (process name, * wildcards). Anything inside C:\\Windows is always protected.",
+  "protected": [
+    "explorer", "RtkAudUService64", "RtkAudioService*", "RAVBg64", "RAVCpl64", "WavesSvc64",
+    "WavesSysSvc64", "igfx*", "IntelGraphics*", "IGCC*", "NVDisplay.Container", "nvcontainer", "ETDCtrl",
+    "ETDTouch", "SynTP*"
+  ],
+  "_gracefulTimeoutSeconds": "How long apps with open windows get to close normally before LLM Mode steps in.",
+  "gracefulTimeoutSeconds": 8,
+  "_askBeforeForceClose": "If an app still has a window open after the timeout (probably a 'save changes?' prompt), ask before force-closing it.",
+  "askBeforeForceClose": true
+}
