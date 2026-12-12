@@ -211,11 +211,20 @@ function Split-CommandLine([string]$Cmd) {
 }
 
 # --- Packaged (Microsoft Store / MSIX) apps ---------------------------------------------------
+# Plain snapshots, not live AppxPackage objects: a Store app that is closed often installs its pending
+# update right away, and the old package object then reports a null InstallLocation.
 $script:AppxCache = $null
 function Get-AppxPackagesCached {
     if ($null -eq $script:AppxCache) {
-        try { $script:AppxCache = @(Get-AppxPackage -ErrorAction Stop | Where-Object { $_.InstallLocation }) }
-        catch { $script:AppxCache = @() }
+        $list = New-Object Collections.ArrayList
+        try {
+            foreach ($p in Get-AppxPackage -ErrorAction Stop) {
+                $loc = [string]$p.InstallLocation
+                if (-not $loc) { continue }
+                [void]$list.Add([pscustomobject]@{ Name = [string]$p.Name; PackageFamilyName = [string]$p.PackageFamilyName; InstallLocation = $loc })
+            }
+        } catch { }
+        $script:AppxCache = $list.ToArray()
     }
     $script:AppxCache
 }
@@ -238,7 +247,8 @@ function Get-AppxManifest($Package) {
 function Get-AumidForExe([string]$Exe) {
     if (-not $Exe -or $Exe -notmatch '\\WindowsApps\\') { return $null }
     foreach ($p in Get-AppxPackagesCached) {
-        $root = $p.InstallLocation.TrimEnd('\') + '\'
+        if (-not $p.InstallLocation) { continue }
+        $root = ([string]$p.InstallLocation).TrimEnd('\') + '\'
         if (-not $Exe.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { continue }
         $rel = $Exe.Substring($root.Length)
         $m = Get-AppxManifest $p
@@ -268,6 +278,7 @@ function Test-StartupApproved([string]$Sub, [string]$Name, [string[]]$Hives) {
 $script:LauncherExes = @('update.exe', 'rundll32.exe', 'cmd.exe', 'wscript.exe', 'cscript.exe', 'powershell.exe', 'pwsh.exe', 'conhost.exe')
 
 function Get-StartupEntries {
+    $script:AppxCache = $null   # packages change (Store updates); re-read them once per run
     $list = New-Object System.Collections.ArrayList
 
     $runKeys = @(
@@ -573,8 +584,11 @@ function Invoke-CloseApps($Groups, $Config, [scriptblock]$OnProgress) {
     $timeout = [double]$Config.gracefulTimeoutSeconds
     $memBefore = (Get-MemoryStatus).Available
     $work = @()
+    # Resolve relaunch AUMIDs before closing anything: closing a Store app can install its update.
     foreach ($g in $Groups) {
-        if ($g.Exe -match '\\WindowsApps\\') { $g.Aumid = Get-AumidForExe $g.Exe }
+        if ($g.Exe -match '\\WindowsApps\\' -and -not $g.Aumid) { $g.Aumid = Get-AumidForExe $g.Exe }
+    }
+    foreach ($g in $Groups) {
         $pids = [int[]]@($g.Pids)
         $sent = 0
         if ($g.HasWindow) { $sent = [LlmModeNative]::CloseAppWindows($pids) }
