@@ -1,9 +1,9 @@
-# Creates "LLM Mode" shortcuts on the Desktop and in the Start menu (no console window flash).
+# Creates "Free RAM Manager" shortcuts on the Desktop and in the Start menu (no console window flash).
 Add-Type -AssemblyName System.Drawing
 
-$script = Join-Path $PSScriptRoot 'LLMMode.ps1'
+$script = Join-Path $PSScriptRoot 'FreeRamManager.ps1'
 $ps     = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$ico    = Join-Path $PSScriptRoot 'llmmode.ico'
+$ico    = Join-Path $PSScriptRoot 'freerammanager.ico'
 
 # Draw the app icon (green circle with a bolt) and save it as a PNG-in-ICO file.
 $bmp = New-Object Drawing.Bitmap 128, 128
@@ -26,7 +26,7 @@ $w.Close()
 
 $wsh = New-Object -ComObject WScript.Shell
 foreach ($dir in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {
-    $lnk = $wsh.CreateShortcut((Join-Path $dir 'LLM Mode.lnk'))
+    $lnk = $wsh.CreateShortcut((Join-Path $dir 'Free RAM Manager.lnk'))
     $lnk.TargetPath       = $ps
     $lnk.Arguments        = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`""
     $lnk.WorkingDirectory = $PSScriptRoot
@@ -35,4 +35,7 @@ foreach ($dir in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFo
     $lnk.Description      = 'Free up memory for local LLMs'
     $lnk.Save()
     Write-Host "Created $($lnk.FullName)"
+    # Remove the shortcut from when the app was called "LLM Mode".
+    $old = Join-Path $dir 'LLM Mode.lnk'
+    if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old; Write-Host "Removed $old" }
 }

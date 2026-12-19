@@ -11,7 +11,7 @@
     "WavesSysSvc64", "igfx*", "IntelGraphics*", "IGCC*", "NVDisplay.Container", "nvcontainer", "ETDCtrl",
     "ETDTouch", "SynTP*"
   ],
-  "_gracefulTimeoutSeconds": "How long apps with open windows get to close normally before LLM Mode steps in.",
+  "_gracefulTimeoutSeconds": "How long apps with open windows get to close normally before Free RAM Manager steps in.",
   "gracefulTimeoutSeconds": 8,
   "_askBeforeForceClose": "If an app still has a window open after the timeout (probably a 'save changes?' prompt), ask before force-closing it.",
   "askBeforeForceClose": true

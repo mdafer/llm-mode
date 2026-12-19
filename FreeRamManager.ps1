@@ -1,13 +1,13 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-  LLM Mode - closes the apps you don't need while running a local LLM, and brings them
+  Free RAM Manager - closes the apps you don't need while running a local LLM, and brings them
   back afterwards.
 
 .DESCRIPTION
   Close apps   : lists running apps (biggest memory users first), you confirm which to close,
                  they are closed gracefully (forced only if needed) and remembered.
-  Relaunch apps: lists the apps LLM Mode closed plus your enabled startup apps that aren't
+  Relaunch apps: lists the apps Free RAM Manager closed plus your enabled startup apps that aren't
                  running, you confirm which to launch, they are started again. Works any time,
                  e.g. to bring back startup apps that crashed or that you quit, without a restart.
 
@@ -15,7 +15,7 @@
   Print what Close apps / Relaunch apps would offer, without opening the window or changing anything.
 
 .NOTES
-  Run with Windows PowerShell 5.1 (powershell.exe). Use "LLM Mode.cmd" or the shortcut
+  Run with Windows PowerShell 5.1 (powershell.exe). Use "Free RAM Manager.cmd" or the shortcut
   created by Install-Shortcut.ps1.
 #>
 [CmdletBinding()]
@@ -23,13 +23,13 @@ param([switch]$List)
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, Microsoft.VisualBasic
 
-if (-not ('LlmModeNative' -as [type])) {
+if (-not ('FreeRamNative' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
-public static class LlmModeNative {
+public static class FreeRamNative {
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
@@ -92,9 +92,15 @@ public static class LlmModeNative {
 # ----------------------------------------------------------------------------------------------
 # Paths, config, state
 # ----------------------------------------------------------------------------------------------
+$script:AppName    = 'Free RAM Manager'
 $script:AppDir     = $PSScriptRoot
 $script:ConfigPath = Join-Path $script:AppDir 'config.json'
-$script:StateDir   = Join-Path $env:LOCALAPPDATA 'LLMMode'
+$script:StateDir   = Join-Path $env:LOCALAPPDATA 'FreeRamManager'
+# Earlier versions were called "LLM Mode" and kept their state in %LOCALAPPDATA%\LLMMode: carry it over once.
+$oldStateDir = Join-Path $env:LOCALAPPDATA 'LLMMode'
+if ((Test-Path -LiteralPath $oldStateDir) -and -not (Test-Path -LiteralPath $script:StateDir)) {
+    try { Move-Item -LiteralPath $oldStateDir -Destination $script:StateDir -ErrorAction Stop } catch { }
+}
 $script:StatePath  = Join-Path $script:StateDir 'state.json'
 $script:ServiceAppsPath = Join-Path $script:StateDir 'service-apps.json'   # apps seen started by their service
 $script:WinDir     = $env:WINDIR.TrimEnd('\') + '\'
@@ -432,7 +438,7 @@ function Get-AppCandidates($Config, $StartupEntries) {
     $cim = @(Get-CimInstance Win32_Process -Filter "SessionId=$sid" -Property ProcessId, ParentProcessId, ExecutablePath, CommandLine, Name, CreationDate)
     $gp = @{}; foreach ($p in Get-Process) { $gp[$p.Id] = $p }
     $priv = Get-PrivateMemory
-    $wins = [LlmModeNative]::AppWindowCounts()
+    $wins = [FreeRamNative]::AppWindowCounts()
     $byPid = @{}; foreach ($c in $cim) { $byPid[[int]$c.ProcessId] = $c }
 
     $parentOf = {
@@ -591,7 +597,7 @@ function Invoke-CloseApps($Groups, $Config, [scriptblock]$OnProgress) {
     foreach ($g in $Groups) {
         $pids = [int[]]@($g.Pids)
         $sent = 0
-        if ($g.HasWindow) { $sent = [LlmModeNative]::CloseAppWindows($pids) }
+        if ($g.HasWindow) { $sent = [FreeRamNative]::CloseAppWindows($pids) }
         if ($sent -eq 0) { Stop-Process -Id $pids -Force -ErrorAction SilentlyContinue }   # tray/background app: nothing to ask
         $work += [pscustomobject]@{ Group = $g; Pids = $pids; Graceful = ($sent -gt 0); Done = $false }
     }
@@ -609,7 +615,7 @@ function Invoke-CloseApps($Groups, $Config, [scriptblock]$OnProgress) {
 
     # Still running: if it has no window left (closed to tray), force it. If a window is still open,
     # it is probably asking to save something - ask the user before forcing.
-    $wins = [LlmModeNative]::AppWindowCounts()
+    $wins = [FreeRamNative]::AppWindowCounts()
     $toForce = @(); $askAbout = @()
     foreach ($w in @($work | Where-Object { -not $_.Done })) {
         $alive = @(Get-Process -Id $w.Pids -ErrorAction SilentlyContinue)
@@ -623,7 +629,7 @@ function Invoke-CloseApps($Groups, $Config, [scriptblock]$OnProgress) {
             $names = ($askAbout | ForEach-Object { " • $($_.Group.Name)" }) -join "`n"
             $ans = [Windows.Forms.MessageBox]::Show(
                 "These apps still have a window open - they may be asking you to save something:`n`n$names`n`nForce close them anyway? Unsaved work will be lost.`n`nYes = force close    No = leave them running",
-                'LLM Mode', 'YesNo', 'Warning', 'Button2')
+                $script:AppName, 'YesNo', 'Warning', 'Button2')
             $force = ($ans -eq 'Yes')
         }
         if ($force) { $toForce += $askAbout } else { $skipped += $askAbout }
@@ -713,7 +719,7 @@ function Get-RelaunchItems($State, $StartupEntries) {
         if (& $isRunning $r.Exe ([string]$r.Arguments) $null) { continue }
         [void]$items.Add([pscustomobject]@{
             Name = $r.Name; Exe = $r.Exe; Arguments = [string]$r.Arguments; Aumid = $r.Aumid; LaunchFile = $null
-            HadWindow = [bool]$r.HadWindow; Source = 'Closed by LLM Mode'; Record = $r; Launched = $false; Checked = $true
+            HadWindow = [bool]$r.HadWindow; Source = 'Closed by Free RAM Manager'; Record = $r; Launched = $false; Checked = $true
         })
     }
     foreach ($s in @($StartupEntries) | Where-Object { $_.Enabled }) {
@@ -727,7 +733,7 @@ function Get-RelaunchItems($State, $StartupEntries) {
         })
         if ($same.Count -gt 0) {
             foreach ($i in $same) {
-                $i.Source = 'Closed by LLM Mode · startup app'
+                $i.Source = 'Closed by Free RAM Manager · startup app'
                 # It was only running in the background: start it the way Windows does at sign-in.
                 if (-not $i.HadWindow) { $i.Exe = $s.Exe; $i.Arguments = $s.Arguments; $i.LaunchFile = $s.LaunchFile; $i.Aumid = $s.Aumid }
             }
@@ -784,7 +790,7 @@ if ($List) {
     $cfg = Get-Config
     $state = Get-State
     $startup = Get-StartupEntries
-    Write-Host "`nLLM Mode remembers $(@($state.closed | Where-Object { $_ }).Count) closed app(s)" -ForegroundColor Cyan
+    Write-Host "`nFree RAM Manager remembers $(@($state.closed | Where-Object { $_ }).Count) closed app(s)" -ForegroundColor Cyan
     Write-Host "`n=== Close apps would offer ([x] = checked by default) ===" -ForegroundColor Cyan
     Get-AppCandidates $cfg $startup | ForEach-Object {
         [pscustomobject]@{ Sel = $(if ($_.DefaultChecked) { '[x]' } else { '[ ]' }); App = $_.Name; Memory = (Format-Bytes $_.MemoryBytes); Kind = $_.Kind }
@@ -803,9 +809,9 @@ if ($List) {
 # ----------------------------------------------------------------------------------------------
 # GUI
 # ----------------------------------------------------------------------------------------------
-$hwnd = [LlmModeNative]::GetConsoleWindow()
-if ($hwnd -ne [IntPtr]::Zero) { [void][LlmModeNative]::ShowWindow($hwnd, 0) }
-[void][LlmModeNative]::SetProcessDPIAware()
+$hwnd = [FreeRamNative]::GetConsoleWindow()
+if ($hwnd -ne [IntPtr]::Zero) { [void][FreeRamNative]::ShowWindow($hwnd, 0) }
+[void][FreeRamNative]::SetProcessDPIAware()
 [Windows.Forms.Application]::EnableVisualStyles()
 
 $g0 = [Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
@@ -976,7 +982,7 @@ function Show-Picker {
                 if ($broad.Count -gt 0) {
                     $msg = "This removes these entries from the keep list:`n`n" + (($remove | ForEach-Object { " • $_" }) -join "`n") +
                            "`n`nThey may also cover other apps (for example the app that started this one). Continue?"
-                    if ([Windows.Forms.MessageBox]::Show($msg, 'LLM Mode', 'YesNo', 'Question') -ne 'Yes') { return }
+                    if ([Windows.Forms.MessageBox]::Show($msg, $script:AppName, 'YesNo', 'Question') -ne 'Yes') { return }
                 }
                 foreach ($p in $remove) { $keep.Remove($p) }
             }
@@ -986,7 +992,7 @@ function Show-Picker {
 
         $safeToggle = {
             try { & $toggleKeep }
-            catch { [void][Windows.Forms.MessageBox]::Show("Couldn't update the keep list:`n`n$($_.Exception.Message)", 'LLM Mode', 'OK', 'Error') }
+            catch { [void][Windows.Forms.MessageBox]::Show("Couldn't update the keep list:`n`n$($_.Exception.Message)", $script:AppName, 'OK', 'Error') }
         }
         $keepBtn.add_Click({ & $safeToggle })
         $lv.add_SelectedIndexChanged({ & $updateKeepBtn })
@@ -1017,7 +1023,7 @@ function Show-KeepEditor($Owner) {
     $f.ClientSize = New-Object Drawing.Size((S 420), (S 470))
 
     $h = New-Label 'Apps to keep running' 18 14 380 28 $script:FontState $script:ColText
-    $i = New-Label 'These are never ticked when turning LLM Mode on (you can still tick them yourself), nor are background processes they start. Use a process or app name; * is a wildcard, e.g. python*.' 18 44 386 58 $script:FontSmall $script:ColMuted
+    $i = New-Label 'These are never ticked in Close apps (you can still tick them yourself), nor are background processes they start. Use a process or app name; * is a wildcard, e.g. python*.' 18 44 386 58 $script:FontSmall $script:ColMuted
 
     $lb = New-Object Windows.Forms.ListBox
     $lb.Location = New-Object Drawing.Point((S 18), (S 106)); $lb.Size = New-Object Drawing.Size((S 290), (S 270))
@@ -1064,7 +1070,7 @@ function Show-KeepEditor($Owner) {
     $f.add_Shown({ $tb.Focus() })
     if ($f.ShowDialog($Owner) -eq 'OK') {
         try { Save-KeepList ([string[]]@($lb.Items)) }
-        catch { [void][Windows.Forms.MessageBox]::Show("Couldn't save the keep list:`n`n$($_.Exception.Message)", 'LLM Mode', 'OK', 'Error') }
+        catch { [void][Windows.Forms.MessageBox]::Show("Couldn't save the keep list:`n`n$($_.Exception.Message)", $script:AppName, 'OK', 'Error') }
     }
     $f.Dispose()
 }
@@ -1074,11 +1080,11 @@ function Show-MainWindow {
     $script:State = Get-State
 
     $form = New-Object Windows.Forms.Form
-    $form.Text = 'LLM Mode'; $form.Font = $script:FontBase; $form.BackColor = $script:ColBg
+    $form.Text = $script:AppName; $form.Font = $script:FontBase; $form.BackColor = $script:ColBg
     $form.FormBorderStyle = 'FixedSingle'; $form.MaximizeBox = $false; $form.StartPosition = 'CenterScreen'
     $form.ClientSize = New-Object Drawing.Size((S 440), (S 312))
 
-    $title = New-Label 'LLM Mode' 20 14 400 40 $script:FontTitle $script:ColText
+    $title = New-Label $script:AppName 20 14 400 40 $script:FontTitle $script:ColText
     $sub = New-Label 'Close what you don''t need. Give the memory to your model.' 22 54 400 20 $script:FontBase $script:ColMuted
     $dot = New-Label '●' 18 88 26 30 $script:FontState $script:ColOff
     $state = New-Label '' 42 89 380 26 $script:FontState $script:ColText
@@ -1106,14 +1112,14 @@ function Show-MainWindow {
         (New-Object Windows.Forms.ToolTip).SetToolTip($b, $Tip)
         $b
     }
-    $btnClose = & $newActionButton 'Close apps…' 20 $script:ColOn 'Pick running apps to close and free their memory. LLM Mode remembers them for Relaunch.'
-    $btnRelaunch = & $newActionButton 'Relaunch apps…' 225 ([Drawing.Color]::FromArgb(51, 65, 85)) 'Start the apps LLM Mode closed, plus enabled startup apps that aren''t running - no restart needed.'
+    $btnClose = & $newActionButton 'Close apps…' 20 $script:ColOn 'Pick running apps to close and free their memory. Free RAM Manager remembers them for Relaunch.'
+    $btnRelaunch = & $newActionButton 'Relaunch apps…' 225 ([Drawing.Color]::FromArgb(51, 65, 85)) 'Start the apps Free RAM Manager closed, plus enabled startup apps that aren''t running - no restart needed.'
     $keepLink = New-Object Windows.Forms.LinkLabel
     $keepLink.Text = 'Keep list…'; $keepLink.AutoSize = $true
     $keepLink.Location = New-Object Drawing.Point((S 20), (S 276))
     $keepLink.add_LinkClicked({
         try { Show-KeepEditor $form }
-        catch { [void][Windows.Forms.MessageBox]::Show("Something went wrong:`n`n$($_.Exception.Message)", 'LLM Mode', 'OK', 'Error') }
+        catch { [void][Windows.Forms.MessageBox]::Show("Something went wrong:`n`n$($_.Exception.Message)", $script:AppName, 'OK', 'Error') }
     })
 
     $settings = New-Object Windows.Forms.LinkLabel
@@ -1139,7 +1145,7 @@ function Show-MainWindow {
         $form.Icon = if ($any) { $script:IconOn } else { $script:IconOff }
         $dot.ForeColor = if ($any) { $script:ColOn } else { $script:ColOff }
         if ($any) {
-            $state.Text = "$($closedNow.Count) app(s) closed by LLM Mode"
+            $state.Text = "$($closedNow.Count) app(s) closed by Free RAM Manager"
             $since = ''
             try { $since = 'since ' + ([datetime]$script:State.since).ToString('ddd HH:mm') + ' · ' } catch { }
             $detail.Text = "${since}freed ~$(Format-Bytes ([double]$script:State.freedBytes)). Relaunch apps brings them back."
@@ -1196,7 +1202,7 @@ function Show-MainWindow {
         $notes = @()
         if ($r.Skipped.Count) { $notes += "Left running (you chose not to force them):`n" + (($r.Skipped | ForEach-Object { " • $($_.Group.Name)" }) -join "`n") }
         if ($r.Failed.Count)  { $notes += "Could not be closed (may need administrator rights):`n" + (($r.Failed | ForEach-Object { " • $($_.Group.Name)" }) -join "`n") }
-        if ($notes) { [void][Windows.Forms.MessageBox]::Show(($notes -join "`n`n"), 'LLM Mode', 'OK', 'Information') }
+        if ($notes) { [void][Windows.Forms.MessageBox]::Show(($notes -join "`n`n"), $script:AppName, 'OK', 'Information') }
     }
 
     $relaunchApps = {
@@ -1206,8 +1212,8 @@ function Show-MainWindow {
         & $setBusy $null
         & $refreshUi
         $pick = Show-Picker -Owner $form -Title 'Relaunch apps' -Heading 'Launch these apps?' `
-            -Intro 'Apps LLM Mode closed, plus your enabled startup apps that aren''t running. Apps that are already running are left out.' `
-            -Columns @(@{ Text = 'App'; Width = 230 }, @{ Text = 'Why'; Width = 230 }, @{ Text = 'Command'; Width = 520 }) `
+            -Intro 'Apps closed by Free RAM Manager, plus your enabled startup apps that aren''t running. Running apps are left out.' `
+            -Columns @(@{ Text = 'App'; Width = 200 }, @{ Text = 'Why'; Width = 290 }, @{ Text = 'Command'; Width = 520 }) `
             -Items $items -Row { param($x) $x.Name; $x.Source; (Get-LaunchText $x) } `
             -IsChecked { param($x) $x.Checked } -ConfirmText 'Launch selected' `
             -EmptyText 'Nothing to relaunch - everything is already running.'
@@ -1230,7 +1236,7 @@ function Show-MainWindow {
         & $setBusy $null
         & $refreshUi
         if ($failed.Count) {
-            [void][Windows.Forms.MessageBox]::Show("These could not be started:`n`n" + ($failed -join "`n"), 'LLM Mode', 'OK', 'Warning')
+            [void][Windows.Forms.MessageBox]::Show("These could not be started:`n`n" + ($failed -join "`n"), $script:AppName, 'OK', 'Warning')
         }
     }
 
@@ -1240,7 +1246,7 @@ function Show-MainWindow {
         catch {
             & $setBusy $null
             & $refreshUi
-            [void][Windows.Forms.MessageBox]::Show("Something went wrong:`n`n$($_.Exception.Message)`n`n$($_.ScriptStackTrace)", 'LLM Mode', 'OK', 'Error')
+            [void][Windows.Forms.MessageBox]::Show("Something went wrong:`n`n$($_.Exception.Message)`n`n$($_.ScriptStackTrace)", $script:AppName, 'OK', 'Error')
         }
     }
     $btnClose.add_Click({ & $runSafely $closeApps })
